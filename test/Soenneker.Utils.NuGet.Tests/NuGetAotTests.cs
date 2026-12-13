@@ -44,9 +44,32 @@ public sealed class NuGetAotTests
             throw new Exception("Null repository changed.");
     }
 
+    [Test]
+    public async ValueTask Latest_version_preserves_first_stable_tie_and_ignores_prereleases(CancellationToken cancellationToken)
+    {
+        using var client = new FakeClient();
+        var util = new NuGetUtil(NullLogger<NuGetUtil>.Instance, client);
+        string? result = await util.GetLatestListedVersion("Example", "https://example.invalid/v3/index.json", cancellationToken);
+        if (result != "2.0.0+first")
+            throw new Exception($"Unexpected stable version {result}");
+    }
+
+    [Test]
+    public async ValueTask Dependency_cycles_and_duplicate_ranges_are_processed_once(CancellationToken cancellationToken)
+    {
+        using var client = new FakeClient();
+        var util = new NuGetUtil(NullLogger<NuGetUtil>.Instance, client);
+        var dependencies = await util.GetTransitiveDependencies("a", "1.0.0", "https://example.invalid/graph", cancellationToken);
+        if (dependencies.Count != 2 || dependencies[0].Key != "b" || dependencies[1].Key != "a" || client.Handler.CatalogReads != 2)
+            throw new Exception("Expected one catalog request per package and unique dependencies in traversal order.");
+    }
+
     private sealed class FakeClient : INuGetClient
     {
-        private readonly HttpClient _client = new(new FakeHandler());
+        public FakeHandler Handler { get; } = new();
+        private readonly HttpClient _client;
+
+        public FakeClient() => _client = new HttpClient(Handler);
         public ValueTask<HttpClient> Get(CancellationToken cancellationToken = default) => ValueTask.FromResult(_client);
         public void Dispose() => _client.Dispose();
         public ValueTask DisposeAsync() { Dispose(); return ValueTask.CompletedTask; }
@@ -54,11 +77,28 @@ public sealed class NuGetAotTests
 
     private sealed class FakeHandler : HttpMessageHandler
     {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        public int CatalogReads { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            string? path = request.RequestUri?.AbsolutePath;
+            if (path is "/a" or "/b" && ++CatalogReads > 2)
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadRequest));
+
+            string json = path switch
             {
-                Content = new StringContent("{\"version\":\"3.0.0\",\"resources\":[{\"@id\":\"https://example.invalid/search\",\"@type\":\"SearchQueryService\"}]}")
-            });
+                "/search" => """
+                    {"data":[{"id":"example","versions":[{"version":"1.2.0"},{"version":"2.0.0+first"},{"version":"3.0.0-beta"},{"version":"2.0.0+second"}]}]}
+                    """,
+                "/graph" => """{"resources":[{"@id":"https://example.invalid/reg/","@type":"RegistrationsBaseUrl"}]}""",
+                "/reg/a/1.0.0.json" => """{"catalogEntry":"https://example.invalid/a"}""",
+                "/reg/b/1.0.0.json" => """{"catalogEntry":"https://example.invalid/b"}""",
+                "/a" => """{"dependencyGroups":[{"dependencies":[{"id":"b","range":"[1.0.0, )"},{"id":"B","range":"[1.0.0]"}]}]}""",
+                "/b" => """{"dependencyGroups":[{"dependencies":[{"id":"a","range":"[1.0.0]"}]}]}""",
+                _ => """{"version":"3.0.0","resources":[{"@id":"https://example.invalid/search","@type":"SearchQueryService"}]}"""
+            };
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(json) });
+        }
     }
 }
 

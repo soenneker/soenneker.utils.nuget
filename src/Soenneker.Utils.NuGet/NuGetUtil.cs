@@ -29,7 +29,7 @@ public sealed partial class NuGetUtil : INuGetUtil
     private readonly ILogger<NuGetUtil> _logger;
     private readonly INuGetClient _nuGetClient;
 
-    private readonly ConcurrentDictionary<string, string> _sourceIndexDict = new();
+    private readonly ConcurrentDictionary<(string Source, string Service), string> _sourceIndexDict = new();
 
     private const string _searchQueryService = "SearchQueryService";
     private const string _packageBaseAddressService = "PackageBaseAddress/3.0.0";
@@ -107,7 +107,7 @@ public sealed partial class NuGetUtil : INuGetUtil
 
     public async ValueTask<string> GetServiceUri(string service, string source = NuGetApiIndexUri, CancellationToken cancellationToken = default)
     {
-        var key = $"{source}-{service}";
+        var key = (source, service);
 
         if (_sourceIndexDict.TryGetValue(key, out string? index))
             return index;
@@ -154,8 +154,7 @@ public sealed partial class NuGetUtil : INuGetUtil
                            .NoSync();
     }
 
-    public async ValueTask<List<string>> GetAllListedVersions(string packageName, bool sortByDescending = false, string source = NuGetApiIndexUri,
-        CancellationToken cancellationToken = default)
+    private async ValueTask<List<NuGetPackageVersionResponse>?> GetListedVersions(string packageName, string source, CancellationToken cancellationToken)
     {
         _logger.LogInformation("Getting all LISTED versions of package ({package})...", packageName);
 
@@ -178,6 +177,13 @@ public sealed partial class NuGetUtil : INuGetUtil
             }
         }
 
+        return nuGetVersions;
+    }
+
+    public async ValueTask<List<string>> GetAllListedVersions(string packageName, bool sortByDescending = false, string source = NuGetApiIndexUri,
+        CancellationToken cancellationToken = default)
+    {
+        List<NuGetPackageVersionResponse>? nuGetVersions = await GetListedVersions(packageName, source, cancellationToken).NoSync();
         if (nuGetVersions.IsNullOrEmpty())
             return [];
 
@@ -197,15 +203,27 @@ public sealed partial class NuGetUtil : INuGetUtil
 
     public async ValueTask<string?> GetLatestListedVersion(string packageName, string source = NuGetApiIndexUri, CancellationToken cancellationToken = default)
     {
-        List<string> versions = await GetAllListedVersions(packageName, true, source, cancellationToken).NoSync();
-        for (var i = 0; i < versions.Count; i++)
+        List<NuGetPackageVersionResponse>? versions = await GetListedVersions(packageName, source, cancellationToken).NoSync();
+        if (versions is null)
+            return null;
+
+        NuGetVersion? latest = null;
+        string? result = null;
+        foreach (NuGetPackageVersionResponse entry in versions)
         {
-            string version = versions[i];
-            if (!NuGetVersion.Parse(version).IsPrerelease)
-                return version;
+            string? version = entry.VersionNumber;
+            if (!version.HasContent())
+                continue;
+
+            NuGetVersion parsed = NuGetVersion.Parse(version);
+            if (!parsed.IsPrerelease && (latest is null || parsed.CompareTo(latest) > 0))
+            {
+                latest = parsed;
+                result = version;
+            }
         }
 
-        return null;
+        return result;
     }
 
     public async ValueTask<List<KeyValuePair<string, string>>> GetTransitiveDependencies(string packageName, string version, string source = NuGetApiIndexUri,
@@ -220,7 +238,7 @@ public sealed partial class NuGetUtil : INuGetUtil
             return [.. cachedDependencies];
         }
 
-        var visited = new HashSet<(string PackageName, string Version)>(PackageVersionKeyComparer.Instance);
+        // Keep keys after dequeue so cycles and repeated dependencies are skipped.
         var queued = new HashSet<(string PackageName, string Version)>(PackageVersionKeyComparer.Instance);
         var seenDependencies = new HashSet<KeyValuePair<string, string>>(DependencyPairComparer.Instance);
         var dependencies = new List<KeyValuePair<string, string>>();
@@ -246,10 +264,6 @@ public sealed partial class NuGetUtil : INuGetUtil
 
                 continue;
             }
-
-            // Skip if already visited in this traversal
-            if (!visited.Add((currentId, currentVersion)))
-                continue;
 
             string? catalogUri = await GetCatalogUri(currentId, currentVersion, source, cancellationToken)
                 .NoSync();
@@ -287,7 +301,7 @@ public sealed partial class NuGetUtil : INuGetUtil
 
                     var dependencyKey = (dependency.DependencyId, dependencyVersion);
 
-                    if (!visited.Contains(dependencyKey) && queued.Add(dependencyKey))
+                    if (queued.Add(dependencyKey))
                         toProcess.Enqueue(dependencyKey);
                 }
             }
@@ -313,9 +327,9 @@ public sealed partial class NuGetUtil : INuGetUtil
         string baseUri = await GetServiceUri(_searchQueryService, source, cancellationToken)
             .NoSync();
 
+        string query = Uri.EscapeDataString(owner);
         while (true)
         {
-            string query = Uri.EscapeDataString(owner);
             var searchUrl = $"{baseUri}?q={query}&take={take}&skip={skip}";
 
             NuGetSearchResponse? altResponse = await TryGetResponse(client, searchUrl, LibraryJsonContext.Default.NuGetSearchResponse, cancellationToken)
@@ -398,10 +412,10 @@ public sealed partial class NuGetUtil : INuGetUtil
 
     private static string ExtractVersionFromRange(string range)
     {
-        // Use a regex to match a version number at the start of the string
-        Match match = VersionExtractionRegex()
-            .Match(range);
-        return match.Success ? match.Groups[1].Value : "";
+        foreach (ValueMatch match in VersionExtractionRegex().EnumerateMatches(range))
+            return range.Substring(match.Index + 1, match.Length - 1);
+
+        return string.Empty;
     }
 
     private static List<string> OrderVersions(List<string> input)
