@@ -64,6 +64,18 @@ public sealed class NuGetAotTests
             throw new Exception("Expected one catalog request per package and unique dependencies in traversal order.");
     }
 
+    [Test]
+    public async ValueTask Owner_totals_use_versions_and_fall_back_to_package_counts(CancellationToken cancellationToken)
+    {
+        using var client = new FakeClient();
+        var util = new NuGetUtil(NullLogger<NuGetUtil>.Instance, client);
+        const string source = "https://example.invalid/owners";
+        var packages = await util.GetAllPackages("test", source, cancellationToken);
+        int total = await util.GetTotalDownloads("test", source, cancellationToken);
+        if (packages.Count != 2 || total != 15)
+            throw new Exception($"Unexpected owner results {packages.Count}, {total}");
+    }
+
     private sealed class FakeClient : INuGetClient
     {
         public FakeHandler Handler { get; } = new();
@@ -89,6 +101,11 @@ public sealed class NuGetAotTests
             {
                 "/search" => """
                     {"data":[{"id":"example","versions":[{"version":"1.2.0"},{"version":"2.0.0+first"},{"version":"3.0.0-beta"},{"version":"2.0.0+second"}]}]}
+                    """,
+                "/owners" => """{"resources":[{"@id":"https://example.invalid/owner-search","@type":"SearchQueryService"}]}""",
+                "/owner-search" => """
+                    {"data":[{"id":"a","owners":["TEST"],"totalDownloads":300,"versions":[{"downloads":3},{"downloads":7}]},
+                             {"id":"b","owners":["other","test"],"totalDownloads":5},{"id":"c","owners":["other"],"totalDownloads":30}]}
                     """,
                 "/graph" => """{"resources":[{"@id":"https://example.invalid/reg/","@type":"RegistrationsBaseUrl"}]}""",
                 "/reg/a/1.0.0.json" => """{"catalogEntry":"https://example.invalid/a"}""",

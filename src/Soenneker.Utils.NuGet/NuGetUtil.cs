@@ -318,6 +318,17 @@ public sealed partial class NuGetUtil : INuGetUtil
         CancellationToken cancellationToken = default)
     {
         var allPackages = new List<NuGetDataResponse>();
+        await ReadOwnerPackages(owner, source, allPackages, cancellationToken).NoSync();
+        return allPackages;
+    }
+
+    public ValueTask<int> GetTotalDownloads(string owner, string source = NuGetApiIndexUri, CancellationToken cancellationToken = default) =>
+        ReadOwnerPackages(owner, source, null, cancellationToken);
+
+    private async ValueTask<int> ReadOwnerPackages(string owner, string source, List<NuGetDataResponse>? packages, CancellationToken cancellationToken)
+    {
+        // For totals, release each page as we go instead of retaining every version of every package.
+        int totalDownloads = 0;
         var skip = 0;
         const int take = 100;
 
@@ -340,13 +351,18 @@ public sealed partial class NuGetUtil : INuGetUtil
 
             foreach (NuGetDataResponse data in altResponse.Data)
             {
-                if (data.Owners.IsNullOrEmpty())
+                if (data.Owners is null || !HasOwner(data.Owners, owner))
                     continue;
 
-                if (data.Owners.Contains(owner, StringComparer.OrdinalIgnoreCase))
+                if (packages is not null)
+                    packages.Add(data);
+                else if (data.Versions.Populated())
                 {
-                    allPackages.Add(data);
+                    foreach (NuGetPackageVersionResponse version in data.Versions)
+                        totalDownloads += version.Downloads;
                 }
+                else
+                    totalDownloads += data.TotalDownloads;
             }
 
             if (altResponse.Data.Count < take)
@@ -355,34 +371,18 @@ public sealed partial class NuGetUtil : INuGetUtil
             skip += take; // Move to the next page
         }
 
-        return allPackages;
+        return totalDownloads;
     }
 
-    public async ValueTask<int> GetTotalDownloads(string owner, string source = NuGetApiIndexUri, CancellationToken cancellationToken = default)
+    private static bool HasOwner(List<string> owners, string owner)
     {
-        // Get all packages for the owner
-        List<NuGetDataResponse> allPackages = await GetAllPackages(owner, source, cancellationToken);
-
-        var totalDownloads = 0;
-
-        // Aggregate downloads for all versions of all packages
-        foreach (NuGetDataResponse package in allPackages)
+        foreach (string candidate in owners)
         {
-            if (package.Versions.Populated())
-            {
-                foreach (NuGetPackageVersionResponse version in package.Versions)
-                {
-                    totalDownloads += version.Downloads;
-                }
-            }
-            else
-            {
-                // If no versions, add the total downloads at the package level
-                totalDownloads += package.TotalDownloads;
-            }
+            if (string.Equals(candidate, owner, StringComparison.OrdinalIgnoreCase))
+                return true;
         }
 
-        return totalDownloads;
+        return false;
     }
 
     private async ValueTask<T?> TryGetResponse<T>(HttpClient client, string uri, JsonTypeInfo<T> typeInfo, CancellationToken cancellationToken)
