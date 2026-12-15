@@ -22,9 +22,10 @@ public class NuGetUtilTests : HostedUnitTest
     }
 
     [Skip("Manual")]
+    [Test]
     public async ValueTask Search_should_not_throw()
     {
-        NuGetSearchResponse result = await _util.Search("");
+        NuGetSearchResponse? result = await _util.Search("");
         result.Should().NotBeNull();
     }
 
@@ -36,6 +37,7 @@ public class NuGetUtilTests : HostedUnitTest
     }
 
     [Skip("Manual")]
+    [Test]
     public async ValueTask GetAllVersions_should_not_throw()
     {
         NuGetPackageVersionsResponse? result = await _util.GetAllVersions("");
@@ -43,6 +45,7 @@ public class NuGetUtilTests : HostedUnitTest
     }
 
     [Skip("Manual")]
+    [Test]
     public async ValueTask GetAllListedVersions_should_not_throw()
     {
         List<string> result = await _util.GetAllListedVersions("", true);
@@ -50,18 +53,22 @@ public class NuGetUtilTests : HostedUnitTest
     }
 
     [Skip("Manual")]
+    [Test]
     public async ValueTask Delete_should_not_throw()
     {
         await _util.Delete("", "", "");
     }
 
     [Skip("Manual")]
+    [Test]
     public async ValueTask DeleteAllVersions_should_not_throw()
     {
         await _util.DeleteAllVersions("", "");
     }
 
     [LocalOnly]
+    [Test]
+    [Skip("Manual")]
     public async ValueTask GetTransitivePackages_should_not_throw()
     {
         List<KeyValuePair<string, string>> result = await _util.GetTransitiveDependencies("soenneker.extensions.string", "4.0.665", cancellationToken: System.Threading.CancellationToken.None);
@@ -70,6 +77,8 @@ public class NuGetUtilTests : HostedUnitTest
     }
 
     [LocalOnly]
+    [Test]
+    [Skip("Manual")]
     public async ValueTask GetTransitivePackages_should_not_return_original()
     {
         List<KeyValuePair<string, string>> result = await _util.GetTransitiveDependencies("soenneker.extensions.string", "3.0.326", cancellationToken: System.Threading.CancellationToken.None);
@@ -81,12 +90,16 @@ public class NuGetUtilTests : HostedUnitTest
     }
 
     [LocalOnly]
+    [Test]
+    [Skip("Manual")]
     public async ValueTask GetAllPackages()
     {
         List<NuGetDataResponse> result = await _util.GetAllPackages("", cancellationToken: System.Threading.CancellationToken.None);
     }
 
     [LocalOnly]
+    [Test]
+    [Skip("Manual")]
     public async ValueTask GetTotalDownloads()
     {
        var result = await _util.GetTotalDownloads("soenneker", cancellationToken: System.Threading.CancellationToken.None);
