@@ -105,17 +105,22 @@ public sealed partial class NuGetUtil : INuGetUtil
         throw new InvalidOperationException($"Could not find the service ({service}) from index ({source})");
     }
 
-    public async ValueTask<string> GetServiceUri(string service, string source = NuGetApiIndexUri, CancellationToken cancellationToken = default)
+    public ValueTask<string> GetServiceUri(string service, string source = NuGetApiIndexUri, CancellationToken cancellationToken = default)
     {
         var key = (source, service);
 
         if (_sourceIndexDict.TryGetValue(key, out string? index))
-            return index;
+            return ValueTask.FromResult(index);
 
-        index = await GetServiceFromSource(service, source, cancellationToken)
+        return ResolveServiceUri(service, source, cancellationToken);
+    }
+
+    private async ValueTask<string> ResolveServiceUri(string service, string source, CancellationToken cancellationToken)
+    {
+        string index = await GetServiceFromSource(service, source, cancellationToken)
             .NoSync();
 
-        _sourceIndexDict.TryAdd(key, index);
+        _sourceIndexDict.TryAdd((source, service), index);
 
         return index;
     }
@@ -140,7 +145,8 @@ public sealed partial class NuGetUtil : INuGetUtil
     public async ValueTask<NuGetPackageVersionsResponse?> GetAllVersions(string packageName, string source = NuGetApiIndexUri,
         CancellationToken cancellationToken = default)
     {
-        _logger.LogInformation("Getting all versions of package ({package})...", packageName);
+        if (_logger.IsEnabled(LogLevel.Information))
+            _logger.LogInformation("Getting all versions of package ({package})...", packageName);
 
         HttpClient client = await _nuGetClient.Get(cancellationToken)
                                               .NoSync();
@@ -156,7 +162,8 @@ public sealed partial class NuGetUtil : INuGetUtil
 
     private async ValueTask<List<NuGetPackageVersionResponse>?> GetListedVersions(string packageName, string source, CancellationToken cancellationToken)
     {
-        _logger.LogInformation("Getting all LISTED versions of package ({package})...", packageName);
+        if (_logger.IsEnabled(LogLevel.Information))
+            _logger.LogInformation("Getting all LISTED versions of package ({package})...", packageName);
 
         NuGetSearchResponse? searchResult = await Search(packageName, source, cancellationToken)
             .NoSync();
@@ -226,17 +233,23 @@ public sealed partial class NuGetUtil : INuGetUtil
         return result;
     }
 
-    public async ValueTask<List<KeyValuePair<string, string>>> GetTransitiveDependencies(string packageName, string version, string source = NuGetApiIndexUri,
+    public ValueTask<List<KeyValuePair<string, string>>> GetTransitiveDependencies(string packageName, string version, string source = NuGetApiIndexUri,
         CancellationToken cancellationToken = default)
+    {
+        // The cache compares ASCII keys case-insensitively. Normalize other inputs on the slow path.
+        if (packageName is not null && version is not null && source is not null &&
+            System.Text.Ascii.IsValid(packageName) && System.Text.Ascii.IsValid(version) &&
+            _dependencyCache.TryGetValue((source, packageName, version), out List<KeyValuePair<string, string>>? cached))
+            return ValueTask.FromResult(new List<KeyValuePair<string, string>>(cached));
+
+        return ResolveDependencies(packageName!, version!, source!, cancellationToken);
+    }
+
+    private async ValueTask<List<KeyValuePair<string, string>>> ResolveDependencies(string packageName, string version, string source,
+        CancellationToken cancellationToken)
     {
         packageName = packageName.ToLowerInvariantFast();
         version = version.ToLowerInvariantFast();
-
-        // Check if the result is already cached
-        if (_dependencyCache.TryGetValue((source, packageName, version), out List<KeyValuePair<string, string>>? cachedDependencies))
-        {
-            return [.. cachedDependencies];
-        }
 
         // Keep keys after dequeue so cycles and repeated dependencies are skipped.
         var queued = new HashSet<(string PackageName, string Version)>(PackageVersionKeyComparer.Instance);
@@ -392,7 +405,8 @@ public sealed partial class NuGetUtil : INuGetUtil
             using HttpResponseMessage response = await client.GetAsync(uri, cancellationToken).NoSync();
             if (!response.IsSuccessStatusCode)
             {
-                _logger.LogError("HTTP request ({uri}) returned a non-successful status code ({statusCode})", uri, response.StatusCode);
+                if (_logger.IsEnabled(LogLevel.Error))
+                    _logger.LogError("HTTP request ({uri}) returned a non-successful status code ({statusCode})", uri, response.StatusCode);
                 return default;
             }
 
@@ -400,12 +414,14 @@ public sealed partial class NuGetUtil : INuGetUtil
         }
         catch (OperationCanceledException)
         {
-            _logger.LogWarning("HTTP request to {uri} was canceled.", uri);
+            if (_logger.IsEnabled(LogLevel.Warning))
+                _logger.LogWarning("HTTP request to {uri} was canceled.", uri);
             return default;
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Exception occurred while sending HTTP request or reading response.");
+            if (_logger.IsEnabled(LogLevel.Error))
+                _logger.LogError(ex, "Exception occurred while sending HTTP request or reading response.");
             return default;
         }
     }

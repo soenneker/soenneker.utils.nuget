@@ -29,6 +29,12 @@ public sealed class NuGetFlexibleBooleanConverter : JsonConverter<bool?>
 
         if (reader.TokenType == JsonTokenType.String)
         {
+            if (reader.ValueTextEquals("true"u8) || reader.ValueTextEquals("True"u8))
+                return true;
+
+            if (reader.ValueTextEquals("false"u8) || reader.ValueTextEquals("False"u8))
+                return false;
+
             string? value = reader.GetString();
 
             if (string.IsNullOrWhiteSpace(value))

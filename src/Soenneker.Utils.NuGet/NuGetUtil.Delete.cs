@@ -20,7 +20,7 @@ public sealed partial class NuGetUtil
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxConcurrency, 1);
         List<string> versions = await GetAllListedVersions(packageName, false, source, cancellationToken).ConfigureAwait(false);
-        if (log)
+        if (log && _logger.IsEnabled(LogLevel.Information))
             _logger.LogInformation("Found {Count} listed versions of package ({Package}) to delete with concurrency {Concurrency}.",
                 versions.Count, packageName, maxConcurrency);
 
@@ -34,12 +34,12 @@ public sealed partial class NuGetUtil
         await Parallel.ForEachAsync(versions, options, async (version, token) =>
         {
             await Delete(packageName, version, apiKey, log, source, token).ConfigureAwait(false);
-            int progress = Interlocked.Increment(ref completed);
-            if (log)
+            int progress = log ? Interlocked.Increment(ref completed) : 0;
+            if (log && _logger.IsEnabled(LogLevel.Information))
                 _logger.LogInformation("Deleted {Completed}/{Total} versions of package ({Package}).", progress, versions.Count, packageName);
         }).ConfigureAwait(false);
 
-        if (log)
+        if (log && _logger.IsEnabled(LogLevel.Information))
             _logger.LogInformation("Finished deleting all listed versions of package ({Package}).", packageName);
     }
 
@@ -57,14 +57,15 @@ public sealed partial class NuGetUtil
             // Bound retries so an invalid or permanently throttled request eventually reaches the caller.
             for (var attempt = 0; ; attempt++)
             {
-                long waitStarted = Stopwatch.GetTimestamp();
+                bool logTiming = log && _logger.IsEnabled(LogLevel.Information);
+                long waitStarted = logTiming ? Stopwatch.GetTimestamp() : 0;
                 await limiter.Wait(cancellationToken).ConfigureAwait(false);
-                TimeSpan waited = Stopwatch.GetElapsedTime(waitStarted);
+                TimeSpan waited = logTiming ? Stopwatch.GetElapsedTime(waitStarted) : default;
                 using var request = new HttpRequestMessage(HttpMethod.Delete, requestUri);
                 request.Headers.Add("X-NuGet-ApiKey", apiKey);
-                long started = Stopwatch.GetTimestamp();
+                long started = logTiming ? Stopwatch.GetTimestamp() : 0;
                 using HttpResponseMessage response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
-                if (log)
+                if (logTiming)
                     _logger.LogInformation(
                         "Delete ({Package}) version ({Version}), attempt {Attempt}: HTTP {StatusCode} in {RequestSeconds:F2}s; rate-limit wait {WaitSeconds:F2}s.",
                         packageName, version, attempt + 1, (int)response.StatusCode, Stopwatch.GetElapsedTime(started).TotalSeconds, waited.TotalSeconds);
@@ -77,7 +78,7 @@ public sealed partial class NuGetUtil
                     if (delay < TimeSpan.FromSeconds(1))
                         delay = TimeSpan.FromSeconds(1);
                     await limiter.Pause(delay).ConfigureAwait(false);
-                    if (log)
+                    if (log && _logger.IsEnabled(LogLevel.Warning))
                         _logger.LogWarning("NuGet throttled deletion of ({Package}) version ({Version}); pausing this API key for {Seconds:F2}s.",
                             packageName, version, delay.TotalSeconds);
                     if (attempt < 3)
@@ -94,7 +95,7 @@ public sealed partial class NuGetUtil
         }
         catch (Exception ex)
         {
-            if (log)
+            if (log && _logger.IsEnabled(LogLevel.Error))
                 _logger.LogError(ex, "Exception deleting package ({Package}) with version ({Version})", packageName, version);
             throw;
         }
