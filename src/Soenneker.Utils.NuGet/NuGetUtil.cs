@@ -41,7 +41,7 @@ public sealed partial class NuGetUtil : INuGetUtil
     /// </summary>
     public const string NuGetApiIndexUri = "https://api.nuget.org/v3/index.json";
 
-    private readonly ConcurrentDictionary<(string Source, string PackageName, string Version), List<KeyValuePair<string, string>>> _dependencyCache =
+    private readonly ConcurrentDictionary<(string Source, string PackageName, string Version), KeyValuePair<string, string>[]> _dependencyCache =
         new(SourcePackageVersionKeyComparer.Instance);
 
     public NuGetUtil(ILogger<NuGetUtil> logger, INuGetClient nuGetClient)
@@ -239,7 +239,7 @@ public sealed partial class NuGetUtil : INuGetUtil
         // The cache compares ASCII keys case-insensitively. Normalize other inputs on the slow path.
         if (packageName is not null && version is not null && source is not null &&
             System.Text.Ascii.IsValid(packageName) && System.Text.Ascii.IsValid(version) &&
-            _dependencyCache.TryGetValue((source, packageName, version), out List<KeyValuePair<string, string>>? cached))
+            _dependencyCache.TryGetValue((source, packageName, version), out KeyValuePair<string, string>[]? cached))
             return ValueTask.FromResult(new List<KeyValuePair<string, string>>(cached));
 
         return ResolveDependencies(packageName!, version!, source!, cancellationToken);
@@ -267,7 +267,7 @@ public sealed partial class NuGetUtil : INuGetUtil
             (string currentId, string currentVersion) = toProcess.Dequeue();
 
             // Skip if already processed and cached
-            if (_dependencyCache.TryGetValue((source, currentId, currentVersion), out List<KeyValuePair<string, string>>? cachedInnerDependencies))
+            if (_dependencyCache.TryGetValue((source, currentId, currentVersion), out KeyValuePair<string, string>[]? cachedInnerDependencies))
             {
                 foreach (KeyValuePair<string, string> cachedDependency in cachedInnerDependencies)
                 {
@@ -322,7 +322,7 @@ public sealed partial class NuGetUtil : INuGetUtil
         }
 
         // Cache the final dependencies for the requested package/version
-        _dependencyCache[(source, packageName, version)] = [.. dependencies];
+        _dependencyCache[(source, packageName, version)] = dependencies.ToArray();
 
         return dependencies;
     }

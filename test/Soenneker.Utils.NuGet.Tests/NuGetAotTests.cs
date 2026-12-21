@@ -62,6 +62,15 @@ public sealed class NuGetAotTests
         var dependencies = await util.GetTransitiveDependencies("a", "1.0.0", "https://example.invalid/graph", cancellationToken);
         if (dependencies.Count != 2 || dependencies[0].Key != "b" || dependencies[1].Key != "a" || client.Handler.CatalogReads != 2)
             throw new Exception("Expected one catalog request per package and unique dependencies in traversal order.");
+
+        dependencies.Clear();
+        var cached = await util.GetTransitiveDependencies("A", "1.0.0", "https://example.invalid/graph", cancellationToken);
+        if (cached.Count != 2 || cached[0].Key != "b" || cached[1].Key != "a" || client.Handler.CatalogReads != 2)
+            throw new Exception("Caller changes must not affect the cached traversal.");
+        cached.Clear();
+        var next = await util.GetTransitiveDependencies("a", "1.0.0", "https://example.invalid/graph", cancellationToken);
+        if (next.Count != 2 || client.Handler.CatalogReads != 2)
+            throw new Exception("Each cache hit must return an independent list.");
     }
 
     [Test]
