@@ -14,9 +14,10 @@ using Soenneker.Utils.NuGet.Responses.Catalog;
 using Soenneker.Utils.NuGet.Responses.Catalog.Partials;
 using Soenneker.Utils.NuGet.Responses.Partials;
 using System;
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Linq;
+using System.Runtime.InteropServices;
 using System.Net.Http;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -436,8 +437,56 @@ public sealed partial class NuGetUtil : INuGetUtil
 
     private static List<string> OrderVersions(List<string> input)
     {
-        return input.OrderByDescending(NuGetVersion.Parse)
-                    .ToList();
+        if (input.Count < 2)
+            return input;
+
+        var keys = ArrayPool<(NuGetVersion Version, string Text)>.Shared.Rent(input.Count);
+        try
+        {
+            Span<string> versions = CollectionsMarshal.AsSpan(input);
+            bool ascending = true;
+            bool descending = true;
+            for (var i = 0; i < versions.Length; i++)
+            {
+                NuGetVersion version = NuGetVersion.Parse(versions[i]);
+                keys[i] = (version, versions[i]);
+                if (i > 0 && (ascending || descending))
+                {
+                    int order = keys[i - 1].Version.CompareTo(version);
+                    ascending &= order < 0;
+                    descending &= order >= 0;
+                }
+            }
+
+            // Reverse only strictly increasing feeds so versions with equal precedence keep their original order.
+            if (ascending)
+                versions.Reverse();
+            else if (!descending)
+            {
+                int[]? rented = null;
+                Span<int> indices = versions.Length <= 256 ? stackalloc int[versions.Length] :
+                    (rented = ArrayPool<int>.Shared.Rent(versions.Length)).AsSpan(0, versions.Length);
+                try
+                {
+                    for (var i = 0; i < indices.Length; i++)
+                        indices[i] = i;
+                    indices.Sort(new VersionIndexComparer(keys));
+                    for (var i = 0; i < versions.Length; i++)
+                        versions[i] = keys[indices[i]].Text;
+                }
+                finally
+                {
+                    if (rented is not null)
+                        ArrayPool<int>.Shared.Return(rented);
+                }
+            }
+
+            return input;
+        }
+        finally
+        {
+            ArrayPool<(NuGetVersion Version, string Text)>.Shared.Return(keys, clearArray: true);
+        }
     }
 
     [GeneratedRegex(@"\[(\d+\.\d+\.\d+)")]

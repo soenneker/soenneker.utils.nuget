@@ -15,6 +15,16 @@ namespace Soenneker.Utils.NuGet.Tests;
 public sealed class NuGetAotTests
 {
     [Test]
+    public async ValueTask Descending_versions_preserve_equal_precedence_order(CancellationToken cancellationToken)
+    {
+        using var client = new FakeClient();
+        var util = new NuGetUtil(NullLogger<NuGetUtil>.Instance, client);
+        var versions = await util.GetAllListedVersions("Example", true, "https://example.invalid/v3/index.json", cancellationToken);
+        if (versions is not ["3.0.0-beta", "2.0.0+first", "2.0.0+second", "1.2.0"])
+            throw new Exception($"Unexpected version order {string.Join(", ", versions)}");
+    }
+
+    [Test]
     public async ValueTask Service_index_uses_generated_response_metadata(CancellationToken cancellationToken)
     {
         using var client = new FakeClient();
