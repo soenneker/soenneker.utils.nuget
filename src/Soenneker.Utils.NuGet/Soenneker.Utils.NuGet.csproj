@@ -58,7 +58,7 @@
     <ItemGroup>
         <PackageReference Include="NuGet.Versioning" Version="8.0.1" />
         <PackageReference Include="Soenneker.Extensions.HttpClient" Version="11.0.4318" />
-        <PackageReference Include="Soenneker.NuGet.Client" Version="11.0.1881" />
+        <PackageReference Include="Soenneker.NuGet.Client" Version="11.0.1882" />
     </ItemGroup>
     <ItemGroup>
         <InternalsVisibleTo Include="Soenneker.Utils.NuGet.Tests" />
